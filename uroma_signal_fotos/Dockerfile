@@ -1,5 +1,5 @@
-ARG BUILD_FROM=eclipse-temurin:25-jre-noble
-FROM ${BUILD_FROM}
+# Fest eingetragen (nicht BUILD_FROM): Home Assistant gibt sonst sein Alpine-Basis-Image vor
+FROM docker.io/library/eclipse-temurin:25-jre-noble
 
 # signal-cli (Java) + libsignal für die jeweilige Architektur.
 # signal-cli bringt libsignal nur für x86_64 mit – für den Raspberry Pi (aarch64) kommt sie aus
