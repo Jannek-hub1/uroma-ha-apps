@@ -10,6 +10,9 @@ verkleinert als Datei in einem Entwurfs-Release des Logbuch-Repositorys ab
 („signal-fotos-<ordner>“, Dateien „<Sendezeit>_<Nr>-<Anzahl>_<Nummer>.jpg“).
 Die App auf dem Handy holt sie dort ab, hängt sie an die Nachricht „📷 Foto“ und löscht sie.
 
+Nebenbei stößt sie jede Stunde die Logbuch-Prüfung des Repositorys an (GitHub Actions): GitHubs eigener
+Zeitplan lässt die meisten Läufe ausfallen.
+
 Der Pi braucht nur Verbindungen nach außen (Signal-Server, GitHub) – keine Portfreigabe.
 Bedienung über die Seitenleiste von Home Assistant („Signal-Fotos“): Verknüpfen mit QR-Code, Zustand.
 """
@@ -41,6 +44,8 @@ PORT = int(os.environ.get("PORT", "8099"))
 # Nur der Home-Assistant-Ingress (und lokal zum Testen) darf die Seite sehen
 ERLAUBTE_ADRESSEN = set(os.environ.get("ERLAUBTE_ADRESSEN", "172.30.32.2,127.0.0.1,::1").split(","))
 GERAETENAME = "Uroma-Fotos (Pi)"
+PRUEFUNG_ABSTAND = int(os.environ.get("PRUEFUNG_ABSTAND", "3600"))  # Logbuch-Prüfung anstoßen, in Sekunden
+PRUEFUNG_NOCHMAL = int(os.environ.get("PRUEFUNG_NOCHMAL", "300"))  # nach einem Fehler
 ASSET_MAX_ALTER = 3 * 24 * 3600  # Fotos, die das Handy nach 3 Tagen nicht geholt hat, wegräumen
 
 os.makedirs(SIGNAL_DIR, exist_ok=True)
@@ -67,6 +72,8 @@ zustand = {
     "github": "noch nicht geprüft",
     "fotos": 0,
     "zuletzt": None,
+    "pruefung": None,
+    "pruefung_fehler": None,
 }
 protokoll = deque(maxlen=60)
 weckruf = threading.Event()  # neue Datei in der Warteschlange
@@ -399,6 +406,41 @@ def github_pruefen():
         "Schlüssel ungültig" if code == 401 else f"Repository nicht erreichbar ({code})")
 
 
+def pruefung_anstossen():
+    """Startet den Workflow „Logbuch prüfen“ über repository_dispatch. Dafür reicht dem Schlüssel
+    „Contents: write“, das er für die Fotos ohnehin hat."""
+    code, text = github("POST", f"{API}/repos/{REPO}/dispatches",
+                        json.dumps({"event_type": "logbuch-pruefen"}).encode())
+    if code != 204:
+        raise RuntimeError(f"GitHub antwortet {code} {text[:200]!r}")
+
+
+def pruefung_schleife():
+    while TOKEN:
+        try:
+            pruefung_anstossen()
+            if zustand["pruefung"] is None or zustand["pruefung_fehler"]:
+                log("Logbuch-Prüfung angestoßen (ab jetzt stündlich)")
+            zustand["pruefung"] = time.time()
+            zustand["pruefung_fehler"] = None
+            pause = PRUEFUNG_ABSTAND
+        except Exception as e:
+            fehler = letzte_zeile(str(e))
+            if fehler != zustand["pruefung_fehler"]:  # nicht alle 5 Minuten dieselbe Zeile
+                log("Logbuch-Prüfung nicht angestoßen: " + fehler)
+            zustand["pruefung_fehler"] = fehler
+            pause = PRUEFUNG_NOCHMAL
+        time.sleep(pause)
+
+
+def pruefung_text():
+    if zustand["pruefung_fehler"]:
+        return "schlecht", "nicht angestoßen: " + zustand["pruefung_fehler"]
+    if zustand["pruefung"]:
+        return "gut", "zuletzt angestoßen " + time.strftime("%d.%m. %H:%M", time.localtime(zustand["pruefung"]))
+    return "", "noch nicht angestoßen"
+
+
 def hochlade_schleife():
     naechstes_aufraeumen = 0
     while True:
@@ -459,6 +501,7 @@ ol{{padding-left:20px}} li{{margin:4px 0}}
 
 def seite():
     nummer = zustand["nummer"]
+    pruefung_klasse, pruefung = pruefung_text()
     teile = []
     if nummer:
         teile.append(f"""<div class="karte"><dl>
@@ -466,6 +509,7 @@ def seite():
 {'verknüpft und empfängt' if zustand['signal_laeuft'] else 'verknüpft, startet gerade (neu)'}</dd>
 <dt>Konto</dt><dd>{html.escape(verdeckt(nummer))}</dd>
 <dt>GitHub</dt><dd class="{'gut' if zustand['github'] == 'in Ordnung' else 'schlecht'}">{html.escape(zustand['github'])}</dd>
+<dt>Logbuch-Prüfung</dt><dd class="{pruefung_klasse}">{html.escape(pruefung)}</dd>
 <dt>Ablage</dt><dd>{html.escape(REPO)} → Entwurfs-Release {html.escape(RELEASE_NAME)}</dd>
 <dt>Fotos weitergegeben</dt><dd>{zustand['fotos']} seit dem Start{
     ' (zuletzt ' + time.strftime('%d.%m. %H:%M', time.localtime(zustand['zuletzt'])) + ')' if zustand['zuletzt'] else ''}</dd>
@@ -533,6 +577,7 @@ class Seite(BaseHTTPRequestHandler):
 def main():
     log(f"Start: Ablage {REPO} / {RELEASE_NAME}, Fotos bis {MAX_KANTE} px")
     threading.Thread(target=hochlade_schleife, daemon=True).start()
+    threading.Thread(target=pruefung_schleife, daemon=True).start()
     if konto():
         threading.Thread(target=empfangen, daemon=True).start()
     else:

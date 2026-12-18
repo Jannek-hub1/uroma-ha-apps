@@ -10,6 +10,9 @@ holt es dort ab, hängt es an die Nachricht „📷 Foto“ und löscht es auf G
 - Nur Fotos werden weitergegeben. Texte, Sprachnachrichten und Videos bleiben nirgends liegen.
 - „Einmal ansehen“-Fotos werden nicht weitergegeben.
 - Fotos, die das Handy nach 3 Tagen nicht abgeholt hat, löscht die App auf GitHub.
+- Jede Stunde stößt die App die **Logbuch-Prüfung** im Repository an (GitHub-Ereignis `logbuch-pruefen`), denn
+  GitHubs eigener Zeitplan lässt viele Läufe ausfallen. Derselbe Schlüssel reicht dafür. Wann zuletzt, steht in
+  der Seitenleiste.
 - Der Pi braucht nur Verbindungen nach außen (Signal, GitHub). Eine Portfreigabe ist nicht nötig.
 
 ## Einrichten
